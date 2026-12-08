@@ -8,6 +8,7 @@ import com.jomurgel.pocketcasts.data.api.RecordDto
 import com.jomurgel.pocketcasts.data.api.SyncUpdateRequestDto
 import com.jomurgel.pocketcasts.data.api.UpNextSyncRequestDto
 import com.jomurgel.pocketcasts.data.db.PlayStatus
+import com.jomurgel.pocketcasts.data.isAllowedAudioUrl
 import java.time.Instant
 import java.time.OffsetDateTime
 
@@ -30,7 +31,7 @@ class PocketCastsSyncBackend(
     override suspend fun fetchEpisodes(podcastUuid: String): List<RemoteEpisode> {
         val podcast = api.podcastCatalog(podcastUuid).podcast
         return podcast.episodes.mapNotNull { episode ->
-            val url = episode.url?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+            val url = episode.url?.takeIf(::isAllowedAudioUrl) ?: return@mapNotNull null
             RemoteEpisode(
                 uuid = episode.uuid,
                 podcastUuid = podcastUuid,
@@ -66,6 +67,7 @@ class PocketCastsSyncBackend(
             serverModified = response.serverModified,
             episodes = response.episodes?.mapNotNull { episode ->
                 val podcastUuid = episode.podcast ?: return@mapNotNull null
+                if (!isAllowedAudioUrl(episode.url)) return@mapNotNull null
                 RemoteQueueEpisode(
                     uuid = episode.uuid,
                     title = episode.title.orEmpty(),

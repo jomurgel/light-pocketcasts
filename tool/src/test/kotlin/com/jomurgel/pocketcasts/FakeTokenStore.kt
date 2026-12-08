@@ -17,6 +17,12 @@ class FakeTokenStore(initial: AuthTokens? = null) : TokenStore {
         writes++
     }
 
+    override suspend fun replaceIfCurrent(expectedRefreshToken: String, tokens: AuthTokens): Boolean {
+        if (this.tokens?.refreshToken != expectedRefreshToken) return false
+        write(tokens)
+        return true
+    }
+
     override suspend fun clear() {
         tokens = null
         cached = null

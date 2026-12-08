@@ -1,5 +1,6 @@
 package com.jomurgel.pocketcasts.playback
 
+import com.jomurgel.pocketcasts.data.isAllowedAudioUrl
 import com.jomurgel.pocketcasts.data.ProgressRepository
 import com.jomurgel.pocketcasts.data.QueueItem
 import com.jomurgel.pocketcasts.data.UpNextQueue
@@ -221,6 +222,9 @@ class PlaybackController(
         lastKnownIndex = 0
         _isPreparing.value = false
         handle?.stop()
+        // stop() leaves the items loaded, so the media session would still
+        // show the last account's episode. Empty the queue as well.
+        handle?.setMediaQueue(emptyList(), 0)
     }
 
     fun togglePlayPause() {
@@ -292,8 +296,11 @@ class PlaybackController(
     }
 
     private suspend fun QueueItem.toAudioItem(known: EpisodeEntity?): LightAudioItem {
+        // A URL that fails the policy becomes an empty source: the player
+        // reports an error for that item instead of opening something local.
+        val url = (known?.audioUrl?.takeIf { it.isNotBlank() } ?: audioUrl).takeIf(::isAllowedAudioUrl).orEmpty()
         val source = known?.filePath?.let { LightAudioSource.FileSource(File(it)) }
-            ?: LightAudioSource.UrlSource(known?.audioUrl?.takeIf { it.isNotBlank() } ?: audioUrl)
+            ?: LightAudioSource.UrlSource(url)
         return LightAudioItem(
             source = source,
             metadata = LightMediaMetadata(

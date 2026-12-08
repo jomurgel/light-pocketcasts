@@ -2,6 +2,7 @@ package com.jomurgel.pocketcasts
 
 import com.jomurgel.pocketcasts.data.AuthRepository
 import com.jomurgel.pocketcasts.data.DataStoreTokenStore
+import com.jomurgel.pocketcasts.data.KeystoreTokenCipher
 import com.jomurgel.pocketcasts.data.LibraryPrefs
 import com.jomurgel.pocketcasts.data.LibraryRepository
 import com.jomurgel.pocketcasts.data.api.AuthSession
@@ -56,6 +57,10 @@ object AppGraph {
 
     // One connection pool and one sync API for the whole tool.
     private val httpClient by lazy { pocketCastsHttpClient() }
+
+    // Audio hosts (and the ad/measurement redirectors in front of them) get a
+    // generic client, not one that names this tool.
+    private val downloadClient by lazy { pocketCastsHttpClient(userAgent = null) }
 
     @Volatile
     private var syncApiInstance: PocketCastsSyncApi? = null
@@ -112,7 +117,7 @@ object AppGraph {
         return downloads ?: synchronized(this) {
             downloads ?: DownloadManager(
                 episodeDao = db(context).episodeDao(),
-                client = httpClient,
+                client = downloadClient,
                 downloadsDir = File(context.filesDir, "episodes"),
                 isOnline = { context.connectivity.currentStatus.isConnected },
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.IO),
@@ -157,7 +162,7 @@ object AppGraph {
     }
 
     private fun buildAuth(context: SealedLightContext): AuthRepository {
-        val tokenStore = DataStoreTokenStore(context.dataStore)
+        val tokenStore = DataStoreTokenStore(context.dataStore, KeystoreTokenCipher())
         val authApi = PocketCastsAuthApi(httpClient)
         val session = AuthSession(tokenStore, authApi)
         val repository = AuthRepository(tokenStore, authApi, session) { clearAccountData(context) }

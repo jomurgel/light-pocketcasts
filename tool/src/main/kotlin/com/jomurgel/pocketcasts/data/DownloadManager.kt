@@ -30,6 +30,8 @@ class DownloadManager(
     private val downloadsDir: File,
     private val isOnline: suspend () -> Boolean,
     private val scope: CoroutineScope,
+    /** Free space where downloads go; a parameter so tests can shrink it. */
+    private val freeBytes: () -> Long = { downloadsDir.usableSpace },
 ) {
     // Two stages so an episode shows as queued straight away, even while an
     // earlier download is still in flight.
@@ -109,6 +111,10 @@ class DownloadManager(
             episodeDao.updateDownloadState(uuid, DownloadState.FAILED, 0, null)
             return
         }
+        if (!isSafeEpisodeId(uuid) || !isAllowedAudioUrl(episode.audioUrl)) {
+            episodeDao.updateDownloadState(uuid, DownloadState.FAILED, 0, null)
+            return
+        }
         episodeDao.updateDownloadState(uuid, DownloadState.DOWNLOADING, 0, null)
         val part = File(downloadsDir, "$uuid.part")
         val destination = File(downloadsDir, "$uuid.mp3")
@@ -126,6 +132,19 @@ class DownloadManager(
                     throw IOException("HTTP ${response.status.value}")
                 }
                 val totalBytes = response.contentLength() ?: -1L
+                // A publisher controls this URL: cap the size at what it
+                // announced (plus slack) or an absolute ceiling, and never
+                // fill the phone.
+                val limit = if (totalBytes > 0) {
+                    minOf(totalBytes + LENGTH_SLACK_BYTES, MAX_DOWNLOAD_BYTES)
+                } else {
+                    MAX_DOWNLOAD_BYTES
+                }
+                if (totalBytes > MAX_DOWNLOAD_BYTES) throw IOException("episode too large")
+                if (totalBytes > 0 && freeBytes() - totalBytes < MIN_FREE_BYTES) {
+                    throw IOException("not enough free space")
+                }
+                var nextSpaceCheck = SPACE_CHECK_INTERVAL_BYTES
                 val channel = response.bodyAsChannel()
                 var received = 0L
                 var lastReportedPercent = -1
@@ -134,8 +153,13 @@ class DownloadManager(
                     while (true) {
                         val read = channel.readAvailable(buffer, 0, buffer.size)
                         if (read == -1) break
-                        output.write(buffer, 0, read)
                         received += read
+                        if (received > limit) throw IOException("download exceeded its size limit")
+                        if (received >= nextSpaceCheck) {
+                            nextSpaceCheck += SPACE_CHECK_INTERVAL_BYTES
+                            if (freeBytes() < MIN_FREE_BYTES) throw IOException("not enough free space")
+                        }
+                        output.write(buffer, 0, read)
                         if (totalBytes > 0) {
                             val percent = ((received * 100) / totalBytes).toInt()
                             if (percent >= lastReportedPercent + 5) {
@@ -178,5 +202,9 @@ class DownloadManager(
     private companion object {
         const val DOWNLOAD_BUFFER_BYTES = 64 * 1024
         const val DOWNLOAD_STALL_TIMEOUT_MS = 30_000L
+        const val MAX_DOWNLOAD_BYTES = 2L * 1024 * 1024 * 1024
+        const val LENGTH_SLACK_BYTES = 1L * 1024 * 1024
+        const val MIN_FREE_BYTES = 256L * 1024 * 1024
+        const val SPACE_CHECK_INTERVAL_BYTES = 8L * 1024 * 1024
     }
 }
