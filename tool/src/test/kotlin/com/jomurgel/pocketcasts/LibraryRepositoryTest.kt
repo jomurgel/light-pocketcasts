@@ -14,6 +14,7 @@ import com.jomurgel.pocketcasts.data.sync.RemoteQueueResult
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
 import java.io.File
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
@@ -63,8 +64,8 @@ private fun remoteEpisode(uuid: String, podcast: String, published: Long = 1000)
 
 class LibraryRepositoryTest {
 
-    private val podcastDao = FakePodcastDao()
     private val episodeDao = FakeEpisodeDao()
+    private val podcastDao = FakePodcastDao(episodeDao)
 
     private fun repo(backend: SyncBackend) =
         LibraryRepository(backend, podcastDao, episodeDao, now = { 5000L })
@@ -356,5 +357,89 @@ class LibraryRepositoryTest {
 
         assertEquals(listOf("p1"), podcastDao.allUuids())
         assertEquals(RefreshState.Idle, repository.refreshState.value)
+    }
+
+    private fun userState(uuid: String, playStatus: Int = PlayStatus.UNPLAYED, archived: Boolean = false) =
+        RemoteEpisodeUserState(uuid, 0, playStatus, archived, starred = false)
+
+    @Test
+    fun `home splits off played podcasts the way pocket casts does`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(
+                RemotePodcast("p1", "Something Unplayed", ""),
+                RemotePodcast("p2", "Played", ""),
+                RemotePodcast("p3", "Archived Never Played", ""),
+                RemotePodcast("p4", "No Episodes", ""),
+                RemotePodcast("p5", "In Progress", ""),
+            ),
+            episodes = mapOf(
+                "p1" to listOf(remoteEpisode("e1", "p1"), remoteEpisode("e2", "p1")),
+                "p2" to listOf(remoteEpisode("e3", "p2"), remoteEpisode("e4", "p2")),
+                "p3" to listOf(remoteEpisode("e5", "p3")),
+                "p5" to listOf(remoteEpisode("e6", "p5"), remoteEpisode("e7", "p5")),
+            ),
+            userStates = mapOf(
+                "p1" to listOf(userState("e1", PlayStatus.COMPLETE)),
+                // One played to the end, the rest archived unplayed: nothing left.
+                "p2" to listOf(userState("e3", PlayStatus.COMPLETE), userState("e4", archived = true)),
+                "p3" to listOf(userState("e5", archived = true)),
+                "p5" to listOf(userState("e6", PlayStatus.COMPLETE), userState("e7", PlayStatus.IN_PROGRESS)),
+            ),
+        )
+        val repository = repo(backend)
+
+        repository.refresh()
+
+        assertEquals(listOf("p3", "p5", "p4", "p1"), repository.podcasts.first().map { it.uuid })
+        assertEquals(listOf("p2"), repository.playedPodcasts.first().map { it.uuid })
+    }
+
+    @Test
+    fun `finishing the last episode moves the podcast to played`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"))),
+        )
+        val repository = repo(backend)
+        repository.refresh()
+        assertEquals(listOf("p1"), repository.podcasts.first().map { it.uuid })
+
+        episodeDao.updateLocalProgress("e1", 1800, PlayStatus.COMPLETE, 1)
+
+        assertEquals(emptyList(), repository.podcasts.first())
+        assertEquals(listOf("p1"), repository.playedPodcasts.first().map { it.uuid })
+    }
+
+    @Test
+    fun `archiving without playing keeps the podcast on home`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"))),
+        )
+        val repository = repo(backend)
+        repository.refresh()
+
+        episodeDao.updateArchived("e1", true)
+
+        assertEquals(listOf("p1"), repository.podcasts.first().map { it.uuid })
+        assertEquals(emptyList(), repository.playedPodcasts.first())
+    }
+
+    @Test
+    fun `a new unplayed episode brings a played podcast back`() = runTest {
+        val backend = FakeBackend(
+            subscriptions = listOf(RemotePodcast("p1", "Show One", "")),
+            episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"))),
+            userStates = mapOf("p1" to listOf(userState("e1", PlayStatus.COMPLETE))),
+        )
+        val repository = repo(backend)
+        repository.refresh()
+        assertEquals(listOf("p1"), repository.playedPodcasts.first().map { it.uuid })
+
+        backend.episodes = mapOf("p1" to listOf(remoteEpisode("e1", "p1"), remoteEpisode("e2", "p1")))
+        repository.refresh()
+
+        assertEquals(listOf("p1"), repository.podcasts.first().map { it.uuid })
+        assertEquals(emptyList(), repository.playedPodcasts.first())
     }
 }

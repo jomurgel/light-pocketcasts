@@ -44,7 +44,12 @@ class AuthSession(
             accessToken = fresh.accessToken,
             refreshToken = fresh.refreshToken.ifBlank { current.refreshToken },
         )
-        tokenStore.write(updated)
+        // Only if nothing replaced the tokens while we were on the network: a
+        // sign-out in that window must stay signed out, and a sign-in to
+        // another account must keep its own tokens.
+        if (!tokenStore.replaceIfCurrent(current.refreshToken, updated)) {
+            throw AuthError.SessionExpired
+        }
         updated.accessToken
     }
 

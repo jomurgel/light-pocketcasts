@@ -5,6 +5,7 @@ import com.jomurgel.pocketcasts.data.db.EpisodeEntity
 import com.jomurgel.pocketcasts.data.db.PodcastBadgeStats
 import com.jomurgel.pocketcasts.data.db.PodcastDao
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
+import com.jomurgel.pocketcasts.data.db.PodcastSummary
 import com.jomurgel.pocketcasts.data.db.ServerEpisodeState
 import com.jomurgel.pocketcasts.data.sync.SyncBackend
 import com.jomurgel.pocketcasts.data.sync.SyncException
@@ -16,6 +17,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 sealed interface RefreshState {
@@ -37,7 +39,15 @@ class LibraryRepository(
     /** Drops per-show display choices for shows that left the subscription list. */
     private val pruneShowPrefs: suspend (keep: Set<String>) -> Unit = {},
 ) {
-    val podcasts: Flow<List<PodcastEntity>> = podcastDao.observeAll()
+    private val library: Flow<List<PodcastSummary>> = podcastDao.observeWithEpisodeCounts()
+
+    /** Home's list: every podcast that isn't played. */
+    val podcasts: Flow<List<PodcastEntity>> =
+        library.map { all -> all.filterNot { it.isPlayed }.map { it.podcast } }
+
+    /** Played podcasts; Home lists them on request. */
+    val playedPodcasts: Flow<List<PodcastEntity>> =
+        library.map { all -> all.filter { it.isPlayed }.map { it.podcast } }
     val inProgress: Flow<List<EpisodeEntity>> = episodeDao.observeInProgress()
     val badgeStats: Flow<List<PodcastBadgeStats>> = episodeDao.observeBadgeStats()
 
@@ -120,7 +130,7 @@ class LibraryRepository(
         pruneShowPrefs(keepUuids.toSet())
 
         // Per-podcast catalogs, then that show's played/archived state so
-        // badges reflect other devices. A single podcast failing shouldn't
+        // badges and Home's archived filter reflect other devices. A single podcast failing shouldn't
         // sink the whole refresh; remember the failure, keep going.
         var failures = 0
         subscriptions.forEach { podcast ->

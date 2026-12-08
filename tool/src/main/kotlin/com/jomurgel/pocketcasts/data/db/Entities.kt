@@ -1,6 +1,7 @@
 package com.jomurgel.pocketcasts.data.db
 
 import androidx.room.ColumnInfo
+import androidx.room.Embedded
 import androidx.room.Entity
 import androidx.room.ForeignKey
 import androidx.room.Index
@@ -31,6 +32,22 @@ data class PodcastEntity(
     // When the account subscribed; null until a refresh after the 0.2.0 upgrade fills it in.
     @ColumnInfo(name = "date_added") val dateAdded: Long? = null,
 )
+
+/** A podcast row plus the episode counts that decide whether it is played. */
+data class PodcastSummary(
+    @Embedded val podcast: PodcastEntity,
+    /** Not archived, and unplayed or in progress. */
+    @ColumnInfo(name = "unfinished_count") val unfinishedCount: Int,
+    /** Played to the end, archived or not. */
+    @ColumnInfo(name = "played_count") val playedCount: Int,
+) {
+    /**
+     * Played as the Pocket Casts apps define it: at least one episode played,
+     * and nothing left to listen to. Archived episodes don't count either
+     * way, so archiving everything without playing any keeps a show listed.
+     */
+    val isPlayed: Boolean get() = playedCount > 0 && unfinishedCount == 0
+}
 
 @Entity(
     tableName = "episodes",

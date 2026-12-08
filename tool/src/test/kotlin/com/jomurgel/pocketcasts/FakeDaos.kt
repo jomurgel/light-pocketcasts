@@ -8,15 +8,29 @@ import com.jomurgel.pocketcasts.data.db.PlayStatus
 import com.jomurgel.pocketcasts.data.db.PodcastBadgeStats
 import com.jomurgel.pocketcasts.data.db.PodcastDao
 import com.jomurgel.pocketcasts.data.db.PodcastEntity
+import com.jomurgel.pocketcasts.data.db.PodcastSummary
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.map
 
-class FakePodcastDao : PodcastDao {
+/** Pass [episodes] to back observeWithEpisodeCounts; without it no podcast has episodes. */
+class FakePodcastDao(private val episodes: FakeEpisodeDao? = null) : PodcastDao {
     val store = MutableStateFlow<Map<String, PodcastEntity>>(emptyMap())
 
-    override fun observeAll(): Flow<List<PodcastEntity>> =
-        store.map { it.values.sortedBy { p -> p.title.lowercase() } }
+    override fun observeWithEpisodeCounts(): Flow<List<PodcastSummary>> =
+        combine(store, episodes?.store ?: MutableStateFlow(emptyMap())) { podcasts, episodeMap ->
+            podcasts.values
+                .map { p ->
+                    val own = episodeMap.values.filter { it.podcastUuid == p.uuid }
+                    PodcastSummary(
+                        p,
+                        unfinishedCount = own.count { !it.isArchived && it.playStatus != PlayStatus.COMPLETE },
+                        playedCount = own.count { it.playStatus == PlayStatus.COMPLETE },
+                    )
+                }
+                .sortedBy { it.podcast.title.lowercase() }
+        }
 
     override suspend fun get(uuid: String): PodcastEntity? = store.value[uuid]
 

@@ -54,8 +54,10 @@ import com.thelightphone.sdk.ui.LightTopBarCenter
 import com.thelightphone.sdk.ui.gridUnitsAsDp
 import com.thelightphone.sdk.ui.lightClickable
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
@@ -93,6 +95,18 @@ class HomeViewModel(
     val podcasts: StateFlow<List<PodcastEntity>> =
         combine(libraryRepository.podcasts, libraryPrefs.podcastOrder, ::sortPodcasts)
             .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    /** Played shows, in the same order as the main list. */
+    val playedPodcasts: StateFlow<List<PodcastEntity>> =
+        combine(libraryRepository.playedPodcasts, libraryPrefs.podcastOrder, ::sortPodcasts)
+            .stateIn(viewModelScope, SharingStarted.Lazily, emptyList())
+
+    private val _showPlayed = MutableStateFlow(false)
+    val showPlayed: StateFlow<Boolean> = _showPlayed.asStateFlow()
+
+    fun togglePlayed() {
+        _showPlayed.value = !_showPlayed.value
+    }
 
     /** Badge per podcast uuid; the stats query only runs while a badge is on. */
     @OptIn(ExperimentalCoroutinesApi::class)
@@ -184,6 +198,8 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
         val authState by viewModel.authState.collectAsState()
         val refreshState by viewModel.refreshState.collectAsState()
         val podcasts by viewModel.podcasts.collectAsState()
+        val playedPodcasts by viewModel.playedPodcasts.collectAsState()
+        val showPlayed by viewModel.showPlayed.collectAsState()
         val podcastOrder by viewModel.podcastOrder.collectAsState()
         val badges by viewModel.badges.collectAsState()
         val showPlaying by viewModel.showPlaying.collectAsState()
@@ -218,6 +234,8 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
 
                     is AuthState.SignedIn -> SignedInContent(
                         podcasts = podcasts,
+                        playedPodcasts = playedPodcasts,
+                        showPlayed = showPlayed,
                         podcastOrder = podcastOrder,
                         badges = badges,
                         refreshState = refreshState,
@@ -248,6 +266,8 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
     @Composable
     private fun SignedInContent(
         podcasts: List<PodcastEntity>,
+        playedPodcasts: List<PodcastEntity>,
+        showPlayed: Boolean,
         podcastOrder: PodcastOrder,
         badges: Map<String, PodcastBadge>,
         refreshState: RefreshState,
@@ -283,7 +303,11 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
             if (podcasts.isEmpty()) {
                 item {
                     LightText(
-                        text = "No subscriptions found on this account.",
+                        text = if (playedPodcasts.isEmpty()) {
+                            "No subscriptions found on this account."
+                        } else {
+                            "Nothing to play."
+                        },
                         variant = LightTextVariant.Copy,
                         lighten = true,
                         modifier = Modifier.padding(horizontal = 1f.gridUnitsAsDp()),
@@ -295,6 +319,34 @@ class HomeScreen(sealedActivity: SealedLightActivity) :
                     navigateTo(
                         screenFactory = { EpisodeListScreen(it, podcast.uuid, podcast.title) },
                     )
+                }
+            }
+
+            // Played shows stay out of the way but one tap brings them
+            // back, e.g. to replay or unarchive an episode.
+            if (playedPodcasts.isNotEmpty()) {
+                item(key = "played-toggle") {
+                    LightText(
+                        // Named as in the official Pocket Casts apps.
+                        text = "PLAYED PODCASTS (${playedPodcasts.size}) · " +
+                            if (showPlayed) "HIDE" else "SHOW",
+                        variant = LightTextVariant.Detail,
+                        lighten = true,
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .lightClickable { viewModel.togglePlayed() }
+                            .padding(top = 1f.gridUnitsAsDp(), bottom = 0.25f.gridUnitsAsDp())
+                            .padding(horizontal = 1f.gridUnitsAsDp()),
+                    )
+                }
+                if (showPlayed) {
+                    items(playedPodcasts, key = { "played-" + it.uuid }) { podcast ->
+                        PodcastRow(podcast, badge = null, played = true) {
+                            navigateTo(
+                                screenFactory = { EpisodeListScreen(it, podcast.uuid, podcast.title) },
+                            )
+                        }
+                    }
                 }
             }
 
@@ -362,7 +414,13 @@ private fun BadgeDot() {
 }
 
 @Composable
-private fun PodcastRow(podcast: PodcastEntity, badge: PodcastBadge?, onClick: () -> Unit) {
+private fun PodcastRow(
+    podcast: PodcastEntity,
+    badge: PodcastBadge?,
+    played: Boolean = false,
+    onClick: () -> Unit,
+) {
+    val count = if (played) "all played" else "${podcast.episodeCount} episodes"
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -385,11 +443,7 @@ private fun PodcastRow(podcast: PodcastEntity, badge: PodcastBadge?, onClick: ()
             }
         }
         LightText(
-            text = if (podcast.author.isBlank()) {
-                "${podcast.episodeCount} episodes"
-            } else {
-                "${podcast.author} · ${podcast.episodeCount} episodes"
-            },
+            text = if (podcast.author.isBlank()) count else "${podcast.author} · $count",
             variant = LightTextVariant.Detail,
             lighten = true,
             maxLines = 1,

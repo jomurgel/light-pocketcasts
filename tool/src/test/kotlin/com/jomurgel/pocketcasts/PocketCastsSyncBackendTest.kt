@@ -109,6 +109,17 @@ class PocketCastsSyncBackendTest {
     }
 
     @Test
+    fun `fetchEpisodes drops episodes whose audio url is not http or https`() = runTest {
+        val json = """{"podcast":{"uuid":"p1","episodes":[
+            {"uuid":"ok","url":"https://cdn.test/ok.mp3"},
+            {"uuid":"local","url":"file:///data/data/x"},
+            {"uuid":"plain","url":"http://cdn.test/plain.mp3"}]}}"""
+        val engine = MockEngine { respond(json, HttpStatusCode.OK, jsonHeaders()) }
+        val episodes = backendWith(engine).fetchEpisodes("p1")
+        assertEquals(listOf("ok", "plain"), episodes.map { it.uuid })
+    }
+
+    @Test
     fun `fetchInProgress maps state and drops orphans without podcastUuid`() = runTest {
         val engine = MockEngine { respond(IN_PROGRESS_JSON, HttpStatusCode.OK, jsonHeaders()) }
         val states = backendWith(engine).fetchInProgress()

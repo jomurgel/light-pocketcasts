@@ -109,4 +109,32 @@ class AuthSessionTest {
         assertEquals(false, expired)
         assertEquals("old-access", store.tokens?.accessToken)
     }
+
+    @Test
+    fun `sign-out during a refresh is not undone when the refresh returns`() = runTest {
+        val store = FakeTokenStore(tokens())
+        val api = ScriptedAuthApi {
+            store.clear() // the user signs out while the refresh is on the network
+            LoginTokenResponseDto(accessToken = "new-access", refreshToken = "refresh-2")
+        }
+
+        assertFailsWith<AuthError.SessionExpired> { AuthSession(store, api).refreshedBearer("old-access") }
+
+        assertEquals(null, store.tokens)
+        assertEquals(null, store.cached)
+    }
+
+    @Test
+    fun `a sign-in to another account during a refresh keeps the new account`() = runTest {
+        val other = AuthTokens("other-access", "other-refresh", "sam@example.com", "user-uuid-2")
+        val store = FakeTokenStore(tokens())
+        val api = ScriptedAuthApi {
+            store.write(other)
+            LoginTokenResponseDto(accessToken = "new-access", refreshToken = "refresh-2")
+        }
+
+        assertFailsWith<AuthError.SessionExpired> { AuthSession(store, api).refreshedBearer("old-access") }
+
+        assertEquals(other, store.tokens)
+    }
 }

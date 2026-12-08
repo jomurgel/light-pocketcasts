@@ -541,6 +541,7 @@ class PlaybackControllerTest {
 
         assertEquals(null, controller.nowPlaying.value)
         assertEquals(false, handle.isPlaying.value)
+        assertEquals(emptyList(), handle.queue) // nothing left in the media session
         controller.shutdownForTest()
     }
 }

@@ -24,7 +24,10 @@ val pocketCastsJson = Json {
  * Shared client factory. Pass an engine in tests (MockEngine); defaults to
  * OkHttp on device.
  */
-fun pocketCastsHttpClient(engine: HttpClientEngine? = null): HttpClient {
+fun pocketCastsHttpClient(
+    engine: HttpClientEngine? = null,
+    userAgent: String? = POCKET_CASTS_USER_AGENT,
+): HttpClient {
     val config: io.ktor.client.HttpClientConfig<*>.() -> Unit = {
         expectSuccess = false
         install(ContentNegotiation) { json(pocketCastsJson) }
@@ -32,7 +35,9 @@ fun pocketCastsHttpClient(engine: HttpClientEngine? = null): HttpClient {
             connectTimeoutMillis = 15_000
             requestTimeoutMillis = 30_000
         }
-        install(UserAgent) { agent = "LightPocketCasts/0.1 (Light Phone tool)" }
+        if (userAgent != null) install(UserAgent) { agent = userAgent }
     }
     return if (engine != null) HttpClient(engine, config) else HttpClient(OkHttp, config)
 }
+
+private const val POCKET_CASTS_USER_AGENT = "LightPocketCasts/0.1 (Light Phone tool)"

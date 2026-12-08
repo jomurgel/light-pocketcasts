@@ -14,8 +14,19 @@ import kotlinx.coroutines.flow.Flow
 @Dao
 interface PodcastDao {
 
-    @Query("SELECT * FROM podcasts ORDER BY title COLLATE NOCASE ASC")
-    fun observeAll(): Flow<List<PodcastEntity>>
+    /**
+     * Every podcast with its unfinished and played episode counts, so Home
+     * can keep played shows (see [PodcastSummary.isPlayed]) apart.
+     */
+    @Query(
+        "SELECT p.*, " +
+            "(SELECT COUNT(*) FROM episodes e WHERE e.podcast_uuid = p.uuid " +
+            "AND e.is_archived = 0 AND e.play_status != ${PlayStatus.COMPLETE}) AS unfinished_count, " +
+            "(SELECT COUNT(*) FROM episodes e WHERE e.podcast_uuid = p.uuid " +
+            "AND e.play_status = ${PlayStatus.COMPLETE}) AS played_count " +
+            "FROM podcasts p ORDER BY p.title COLLATE NOCASE ASC",
+    )
+    fun observeWithEpisodeCounts(): Flow<List<PodcastSummary>>
 
     @Query("SELECT * FROM podcasts WHERE uuid = :uuid")
     suspend fun get(uuid: String): PodcastEntity?

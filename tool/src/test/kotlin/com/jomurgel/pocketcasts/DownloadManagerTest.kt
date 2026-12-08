@@ -61,12 +61,13 @@ class DownloadManagerTest {
         )
     }
 
-    private fun manager(engine: MockEngine, online: Boolean = true) = DownloadManager(
+    private fun manager(engine: MockEngine, online: Boolean = true, freeBytes: Long = Long.MAX_VALUE) = DownloadManager(
         episodeDao = episodeDao,
         client = pocketCastsHttpClient(engine),
         downloadsDir = dir,
         isOnline = { online },
         scope = managerScope,
+        freeBytes = { freeBytes },
     )
 
     private suspend fun awaitUntil(what: String = "condition", condition: suspend () -> Boolean) {
@@ -235,5 +236,54 @@ class DownloadManagerTest {
         awaitState("e1", DownloadState.DONE)
 
         assertEquals(audioBytes.size.toLong(), manager.storageBytes())
+    }
+
+    @Test
+    fun `an episode id that is not a plain id is never downloaded`() = runTest {
+        val requests = AtomicInteger()
+        episodeDao.insertIgnore(listOf(episode("../escape")))
+        manager(MockEngine { requests.incrementAndGet(); respond(audioBytes) }).enqueue("../escape")
+
+        awaitState("../escape", DownloadState.FAILED)
+
+        assertEquals(0, requests.get())
+        assertFalse(File(dir.parentFile, "escape.mp3").exists())
+    }
+
+    @Test
+    fun `a local file url is never downloaded`() = runTest {
+        val requests = AtomicInteger()
+        episodeDao.insertIgnore(listOf(episode("e1").copy(audioUrl = "file:///etc/hosts")))
+        manager(MockEngine { requests.incrementAndGet(); respond(audioBytes) }).enqueue("e1")
+
+        awaitState("e1", DownloadState.FAILED)
+
+        assertEquals(0, requests.get())
+    }
+
+    @Test
+    fun `a body longer than its announced length is cut off`() = runTest {
+        val oversized = ByteArray(3 * 1024 * 1024)
+        episodeDao.insertIgnore(listOf(episode("e1")))
+        manager(
+            MockEngine {
+                respond(oversized, HttpStatusCode.OK, headersOf("Content-Length", "1000"))
+            },
+        ).enqueue("e1")
+
+        awaitState("e1", DownloadState.FAILED)
+
+        assertFalse(File(dir, "e1.part").exists())
+        assertFalse(File(dir, "e1.mp3").exists())
+    }
+
+    @Test
+    fun `a download that would leave too little free space is refused`() = runTest {
+        episodeDao.insertIgnore(listOf(episode("e1")))
+        manager(engineServing(), freeBytes = 100L * 1024 * 1024).enqueue("e1")
+
+        awaitState("e1", DownloadState.FAILED)
+
+        assertFalse(File(dir, "e1.mp3").exists())
     }
 }
